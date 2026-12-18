@@ -343,7 +343,7 @@
     </div>
   </div>
 
-  <script>
+<script>
     const STORAGE_KEY = 'foc_squarespace_submissions_v4';
     const LEGACY_STORAGE_KEYS = [
       'foc_squarespace_test_submissions_v2',
@@ -577,21 +577,43 @@
     function calculateAreaScores(source) {
       const out = {};
       areas.forEach(area => {
-        out[area.id] = area.questions.reduce((sum, q) => sum + (source[q.id] === null ? 0 : Number(source[q.id])), 0);
+        const answeredQuestions = area.questions.filter(q => source[q.id] !== null);
+        const sum = answeredQuestions.reduce((acc, q) => acc + Number(source[q.id]), 0);
+        out[area.id] = {
+          raw: sum,
+          answered: answeredQuestions.length,
+          max: area.max
+        };
       });
       return out;
     }
 
-    function calculateNormalizedPercentages(areaScores) {
+    function calculateNormalizedPercentages(areaData) {
       const percentages = {};
       areas.forEach(area => {
-        const raw = areaScores[area.id] || 0;
-        percentages[area.id] = Math.round(((raw + area.max) / (area.max * 2)) * 100);
+        const data = areaData[area.id];
+        if (!data || data.answered === 0) {
+          percentages[area.id] = 0;
+        } else {
+          // Normalize strictly based on questions answered in this area
+          const possibleMax = data.answered;
+          percentages[area.id] = Math.round(((data.raw + possibleMax) / (possibleMax * 2)) * 100);
+        }
       });
       return percentages;
     }
 
-    function calculateEnginesAndHealth(percentages) {
+    function calculateEnginesAndHealth(percentages, answeredCount) {
+      if (answeredCount === 0) {
+        return {
+          foundationScore: 0,
+          executionScore: 0,
+          overallHealthScore: 0,
+          statusBadge: 'Not Started',
+          statusClass: 'needs-work'
+        };
+      }
+
       const belongPct = percentages.area1;
       const believePct = percentages.area2;
       const foundationScore = Math.round((belongPct + believePct) / 2);
@@ -605,6 +627,17 @@
 
       const overallHealthScore = Math.round((foundationScore * 0.5) + (executionScore * 0.5));
 
+      if (answeredCount < 29) {
+        return {
+          foundationScore,
+          executionScore,
+          overallHealthScore,
+          statusBadge: `In Progress (${answeredCount}/29)`,
+          statusClass: 'needs-work'
+        };
+      }
+
+      // All 29 answered: activate full circuit breaker and official bands
       let statusBadge = '🟢 Thriving';
       let statusClass = 'thriving';
 
@@ -631,7 +664,8 @@
       };
     }
 
-    function getBand(pct) {
+    function getBand(pct, answered) {
+      if (!answered) return { label: 'Pending', className: 'needs-work' };
       if (pct >= 80) return { label: 'Thriving', className: 'thriving' };
       if (pct >= 50) return { label: 'Needs Work', className: 'needs-work' };
       return { label: 'Active Crisis', className: 'active-crisis' };
@@ -642,19 +676,44 @@
       return area ? area.title : areaId;
     }
 
-    function getStrongestAndWeakestAreas(areaScores, areaPcts) {
-      const entries = areas.map(area => ({
-        id: area.id,
-        title: area.title,
-        raw: areaScores[area.id],
-        pct: areaPcts[area.id],
-        max: area.max
-      }));
+    function getStrongestAndWeakestAreas(areaData, areaPcts, answeredCount) {
+      if (answeredCount === 0) {
+        return {
+          strongestArea: 'None yet',
+          strongestAreaScore: 0,
+          strongestAreaRaw: '0/0',
+          weakestArea: 'None yet',
+          weakestAreaScore: 0,
+          weakestAreaRaw: '0/0'
+        };
+      }
 
-      let strongest = entries[0];
-      let weakest = entries[0];
+      const activeEntries = areas
+        .map(area => ({
+          id: area.id,
+          title: area.title,
+          raw: areaData[area.id].raw,
+          answered: areaData[area.id].answered,
+          pct: areaPcts[area.id],
+          max: area.max
+        }))
+        .filter(item => item.answered > 0);
 
-      entries.forEach(entry => {
+      if (!activeEntries.length) {
+        return {
+          strongestArea: 'None yet',
+          strongestAreaScore: 0,
+          strongestAreaRaw: '0/0',
+          weakestArea: 'None yet',
+          weakestAreaScore: 0,
+          weakestAreaRaw: '0/0'
+        };
+      }
+
+      let strongest = activeEntries[0];
+      let weakest = activeEntries[0];
+
+      activeEntries.forEach(entry => {
         if (entry.pct > strongest.pct) strongest = entry;
         if (entry.pct < weakest.pct) weakest = entry;
       });
@@ -662,10 +721,10 @@
       return {
         strongestArea: strongest.title,
         strongestAreaScore: strongest.pct,
-        strongestAreaRaw: `${strongest.raw}/${strongest.max}`,
+        strongestAreaRaw: `${strongest.raw}/${strongest.answered}`,
         weakestArea: weakest.title,
         weakestAreaScore: weakest.pct,
-        weakestAreaRaw: `${weakest.raw}/${weakest.max}`
+        weakestAreaRaw: `${weakest.raw}/${weakest.answered}`
       };
     }
 
@@ -735,14 +794,14 @@
 
       const companyAreaSummary = companySubmissions.length
         ? areas.map(area => {
-            const avg = average(companySubmissions.map(s => Number((s.areaPcts && s.areaPcts[area.id]) ?? (s.areaScores && s.areaScores[area.id]) ?? 0)));
+            const avg = average(companySubmissions.map(s => Number((s.areaPcts && s.areaPcts[area.id]) ?? 0)));
             return `${area.title}: ${avg.toFixed(1)}%`;
           }).join(' | ')
         : '';
 
       const teamAreaSummary = teamSubmissions.length
         ? areas.map(area => {
-            const avg = average(teamSubmissions.map(s => Number((s.areaPcts && s.areaPcts[area.id]) ?? (s.areaScores && s.areaScores[area.id]) ?? 0)));
+            const avg = average(teamSubmissions.map(s => Number((s.areaPcts && s.areaPcts[area.id]) ?? 0)));
             return `${area.title}: ${avg.toFixed(1)}%`;
           }).join(' | ')
         : '';
@@ -764,12 +823,12 @@
       };
 
       const submittedAt = new Date().toISOString();
-      const areaScores = calculateAreaScores(responses);
-      const areaPcts = calculateNormalizedPercentages(areaScores);
-      const engines = calculateEnginesAndHealth(areaPcts);
+      const areaData = calculateAreaScores(responses);
+      const areaPcts = calculateNormalizedPercentages(areaData);
       const totalScore = calculateTotalScore(responses);
       const answeredCount = calculateAnsweredCount(responses);
-      const strongestWeakest = getStrongestAndWeakestAreas(areaScores, areaPcts);
+      const engines = calculateEnginesAndHealth(areaPcts, answeredCount);
+      const strongestWeakest = getStrongestAndWeakestAreas(areaData, areaPcts, answeredCount);
       const recordId = makeRecordId(participant, submittedAt);
 
       const basePayload = {
@@ -780,12 +839,12 @@
         totalScore: totalScore,
         answeredCount: answeredCount,
 
-        Area1: areaScores.area1,
-        Area2: areaScores.area2,
-        Area3: areaScores.area3,
-        Area4: areaScores.area4,
-        Area5: areaScores.area5,
-        Area6: areaScores.area6,
+        Area1: areaData.area1.raw,
+        Area2: areaData.area2.raw,
+        Area3: areaData.area3.raw,
+        Area4: areaData.area4.raw,
+        Area5: areaData.area5.raw,
+        Area6: areaData.area6.raw,
 
         areaPcts: areaPcts,
         BelongPct: areaPcts.area1,
@@ -845,7 +904,14 @@
         q6e: responses.q6e,
         q6f: responses.q6f,
 
-        areaScores: areaScores,
+        areaScores: {
+          area1: areaData.area1.raw,
+          area2: areaData.area2.raw,
+          area3: areaData.area3.raw,
+          area4: areaData.area4.raw,
+          area5: areaData.area5.raw,
+          area6: areaData.area6.raw
+        },
         responses: { ...responses }
       };
 
@@ -931,14 +997,14 @@
     }
 
     function renderIndividualResults(payload) {
-      const areaScores = payload.areaScores;
+      const areaData = calculateAreaScores(responses);
       const areaPcts = payload.areaPcts;
-      const strongestWeakest = getStrongestAndWeakestAreas(areaScores, areaPcts);
+      const strongestWeakest = getStrongestAndWeakestAreas(areaData, areaPcts, payload.answeredCount);
 
       document.getElementById('individual-results').innerHTML = `
         <div class="metric">
           <h4>Overall Health Score</h4>
-          <div class="value">${payload.overallHealthScore}%</div>
+          <div class="value">${payload.answeredCount === 0 ? '0%' : payload.overallHealthScore + '%'}</div>
           <div class="pill ${payload.statusClass}">${payload.diagnosticStatus}</div>
         </div>
 
@@ -948,13 +1014,16 @@
           <div class="small">Foundation (A1 & A2) weighted 50%</div>
         </div>
 
-        ${areas.map(area => `
-          <div class="metric">
-            <h4>${area.title}</h4>
-            <div class="value">${areaPcts[area.id]}% <span class="small">(${areaScores[area.id]}/${area.max})</span></div>
-            <div class="pill ${getBand(areaPcts[area.id]).className}">${getBand(areaPcts[area.id]).label}</div>
-          </div>
-        `).join('')}
+        ${areas.map(area => {
+          const item = areaData[area.id];
+          return `
+            <div class="metric">
+              <h4>${area.title}</h4>
+              <div class="value">${item.answered === 0 ? '--' : areaPcts[area.id] + '%'} <span class="small">(${item.answered === 0 ? '0' : item.raw}/${item.max})</span></div>
+              <div class="pill ${getBand(areaPcts[area.id], item.answered > 0).className}">${getBand(areaPcts[area.id], item.answered > 0).label}</div>
+            </div>
+          `;
+        }).join('')}
 
         <div class="metric">
           <h4>Strongest Area</h4>
@@ -1074,7 +1143,7 @@
     function updateAllViews() {
       const payload = getCurrentPayload();
 
-      document.getElementById('current-score').textContent = `${payload.overallHealthScore}%`;
+      document.getElementById('current-score').textContent = payload.answeredCount === 0 ? '0%' : `${payload.overallHealthScore}%`;
       document.getElementById('answered-count').textContent = payload.answeredCount;
 
       renderIndividualResults(payload);
@@ -1165,6 +1234,5 @@
     refreshButtons();
     updateAllViews();
   </script>
-What This Accomplishes
 </body>
 </html>
