@@ -586,12 +586,15 @@
             if (el) {
               el.scrollIntoView({ behavior: 'smooth', block: 'center' });
               el.style.transition = 'all 0.3s ease';
-              el.style.outline = '2px solid #ef4444';
-              el.style.backgroundColor = '#fff5f5';
+              el.style.outline = '3px solid #ef4444';
+              el.style.backgroundColor = '#fef2f2';
+              el.style.borderRadius = '8px';
+              el.style.padding = '8px';
               setTimeout(() => {
                 el.style.outline = '';
                 el.style.backgroundColor = '';
-              }, 3000);
+                el.style.padding = '';
+              }, 4000);
             }
             return q.id;
           }
@@ -629,8 +632,8 @@
         if (!data || data.answered === 0) {
           percentages[area.id] = 0;
         } else {
-          const possibleMax = data.answered;
-          percentages[area.id] = Math.round(((data.raw + possibleMax) / (possibleMax * 2)) * 100);
+          // Direct percentage: raw score divided by total maximum points
+          percentages[area.id] = Math.round((data.raw / area.max) * 100);
         }
       });
       return percentages;
@@ -1248,23 +1251,38 @@
       const webhookPayload = getWebhookPayload(fullPayload);
 
       if (!fullPayload.name) {
-        alert('Please add a name before submitting the assessment.');
+        setStatus('Please enter your name above before submitting.', 'error');
+        const nameField = document.getElementById('participant-name');
+        if (nameField) {
+          nameField.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          nameField.focus();
+        }
         return;
       }
 
       if (!fullPayload.company) {
-        alert('Please add a company name before submitting the assessment.');
+        setStatus('Please enter your company name above before submitting.', 'error');
+        const companyField = document.getElementById('participant-company');
+        if (companyField) {
+          companyField.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          companyField.focus();
+        }
         return;
       }
 
       if (!fullPayload.email) {
-        alert('Please add an email address before submitting the assessment.');
+        setStatus('Please enter your email address above before submitting.', 'error');
+        const emailField = document.getElementById('participant-email');
+        if (emailField) {
+          emailField.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          emailField.focus();
+        }
         return;
       }
 
       if (fullPayload.answeredCount !== 29) {
-        const skippedId = scrollToFirstUnanswered();
-        alert('Please answer all 29 questions before submitting your diagnostic. We navigated to the first skipped question.');
+        scrollToFirstUnanswered();
+        setStatus('Please answer all 29 questions. Navigated directly to the first skipped question.', 'error');
         return;
       }
 
